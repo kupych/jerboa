@@ -14,6 +14,7 @@
   import TrackView from "./routes/TrackView.svelte";
   import SongView from "./routes/SongView.svelte";
   import SetView from "./routes/SetView.svelte";
+  import VideoView from "./routes/VideoView.svelte";
   import InviteView from "./routes/InviteView.svelte";
   import CarMode from "./routes/CarMode.svelte";
   import Profile from "./routes/Profile.svelte";
@@ -156,6 +157,8 @@
       <PerformView slug={$route.bandSlug!} setId={$route.setId ?? undefined} />
     {:else if $route.isSet}
       <SetView slug={$route.bandSlug!} setId={$route.setId!} />
+    {:else if $route.isVideo}
+      <VideoView slug={$route.bandSlug!} videoId={$route.videoId!} />
     {:else if $route.isSong}
       <SongView slug={$route.bandSlug!} songId={$route.songId!} />
     {:else if $route.isTag}

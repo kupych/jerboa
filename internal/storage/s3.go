@@ -47,6 +47,10 @@ func (s *S3Client) Put(ctx context.Context, key string, r io.Reader, size int64,
 	return err
 }
 
+func (s *S3Client) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	return s.client.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{})
+}
+
 func (s *S3Client) PresignedURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	u, err := s.client.PresignedGetObject(ctx, s.bucket, key, ttl, url.Values{})
 	if err != nil {

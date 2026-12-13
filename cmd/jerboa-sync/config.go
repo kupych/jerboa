@@ -35,6 +35,22 @@ type storedConfig struct {
 	// Projects are paths the user has chosen to sync: .band packages, or
 	// folders whose .band packages should all be synced.
 	Projects []string `json:"projects,omitempty"`
+
+	// Video holds settings for the 360° camera ingest/stitch/HLS/upload pipeline.
+	Video VideoConfig `json:"video,omitempty"`
+}
+
+type VideoConfig struct {
+	WorkDir      string `json:"work_dir,omitempty"`
+	ReframeBin   string `json:"reframe_bin,omitempty"`
+	FFmpegBin    string `json:"ffmpeg_bin,omitempty"`
+	FFprobeBin   string `json:"ffprobe_bin,omitempty"`
+	Size         string `json:"size,omitempty"`
+	BitrateKbps  int    `json:"bitrate_kbps,omitempty"`
+	Stab         string `json:"stab,omitempty"`
+	LensGuard    string `json:"lens_guard,omitempty"`
+	KeepRaw      bool   `json:"keep_raw,omitempty"`
+	KeepStitched bool   `json:"keep_stitched,omitempty"`
 }
 
 // stored is loaded once at startup and saved whenever it changes.
