@@ -19,7 +19,7 @@ func SecurityHeadersMiddleware(secure bool) func(http.Handler) http.Handler {
 			h.Set("X-Content-Type-Options", "nosniff")
 			h.Set("X-Frame-Options", "DENY")
 			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-			h.Set("Permissions-Policy", "camera=(), geolocation=(), microphone=(self), payment=(), usb=()")
+			h.Set("Permissions-Policy", "accelerometer=(self), camera=(), geolocation=(), gyroscope=(self), microphone=(self), payment=(), usb=()")
 			if secure {
 				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 			}

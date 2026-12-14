@@ -1007,7 +1007,7 @@ func (q *Queries) DeleteSet(ctx context.Context, id uuid.UUID) error {
 func (q *Queries) ListSetItems(ctx context.Context, setID uuid.UUID) ([]models.SetItem, error) {
 	rows, err := q.pool.Query(ctx, `
 		SELECT si.id, si.set_id, si.position, si.song_id, si.custom_name,
-		       si.start_ms, si.end_ms, si.notes, COALESCE(s.name, '')
+		       si.start_ms, si.end_ms, si.video_id, si.notes, COALESCE(s.name, '')
 		FROM set_items si
 		LEFT JOIN songs s ON si.song_id = s.id
 		WHERE si.set_id = $1
@@ -1022,7 +1022,7 @@ func (q *Queries) ListSetItems(ctx context.Context, setID uuid.UUID) ([]models.S
 	for rows.Next() {
 		var si models.SetItem
 		if err := rows.Scan(&si.ID, &si.SetID, &si.Position, &si.SongID, &si.CustomName,
-			&si.StartMS, &si.EndMS, &si.Notes, &si.SongName); err != nil {
+			&si.StartMS, &si.EndMS, &si.VideoID, &si.Notes, &si.SongName); err != nil {
 			return nil, err
 		}
 		items = append(items, si)
@@ -1072,11 +1072,11 @@ func (q *Queries) ReplaceSetItems(ctx context.Context, setID uuid.UUID, items []
 	for i, item := range items {
 		var si models.SetItem
 		err := tx.QueryRow(ctx, `
-			INSERT INTO set_items (set_id, position, song_id, custom_name, start_ms, end_ms, notes)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
-			RETURNING id, set_id, position, song_id, custom_name, start_ms, end_ms, notes
-		`, setID, i, item.SongID, item.CustomName, item.StartMS, item.EndMS, item.Notes).Scan(
-			&si.ID, &si.SetID, &si.Position, &si.SongID, &si.CustomName, &si.StartMS, &si.EndMS, &si.Notes)
+			INSERT INTO set_items (set_id, position, song_id, custom_name, start_ms, end_ms, video_id, notes)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			RETURNING id, set_id, position, song_id, custom_name, start_ms, end_ms, video_id, notes
+		`, setID, i, item.SongID, item.CustomName, item.StartMS, item.EndMS, item.VideoID, item.Notes).Scan(
+			&si.ID, &si.SetID, &si.Position, &si.SongID, &si.CustomName, &si.StartMS, &si.EndMS, &si.VideoID, &si.Notes)
 		if err != nil {
 			return nil, err
 		}

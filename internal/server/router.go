@@ -47,6 +47,7 @@ func NewRouter(cfg *config.Config, queries *db.Queries, authProvider *auth.Provi
 	demucsH := NewDemucsHandler(queries, store, processor, hub, mix, cfg.ReplicateToken, cfg.ReplicateDemucsModel)
 	activityH := NewActivityHandler(queries)
 	fileH := NewFileHandler(queries, s3, cfg.MaxFileMB)
+	videoH := NewVideoHandler(queries, store, s3, processor, hub, cfg.FFmpegPath)
 	syncH := NewSyncHandler(queries, store, processor, hub, cfg.MaxUploadMB, cfg.BinDir, mirrorS3, cfg.MaxFileMB)
 	pairH := NewPairHandler(queries, cfg.BaseURL)
 
@@ -210,6 +211,22 @@ func NewRouter(cfg *config.Config, queries *db.Queries, authProvider *auth.Provi
 		r.Get("/api/bands/{slug}/files/multipart/parts", fileH.ListParts)
 		r.Post("/api/bands/{slug}/files/multipart/complete", fileH.CompleteMultipart)
 		r.Delete("/api/bands/{slug}/files/multipart", fileH.AbortMultipart)
+
+		// 360° Videos (HLS fMP4 stored in S3)
+		r.Get("/api/bands/{slug}/videos", videoH.List)
+		r.Post("/api/bands/{slug}/videos", videoH.Create)
+		r.Get("/api/bands/{slug}/videos/{videoID}", videoH.Get)
+		r.Patch("/api/bands/{slug}/videos/{videoID}", videoH.Update)
+		r.Delete("/api/bands/{slug}/videos/{videoID}", videoH.Delete)
+		r.Post("/api/bands/{slug}/videos/{videoID}/upload-urls", videoH.PresignUploadURLs)
+		r.Post("/api/bands/{slug}/videos/{videoID}/complete", videoH.Complete)
+		r.Post("/api/bands/{slug}/videos/{videoID}/extract-audio", videoH.ExtractAudio)
+		r.Post("/api/bands/{slug}/sets/{setID}/combine-audio", videoH.CombineSetAudio)
+		r.Get("/api/bands/{slug}/videos/{videoID}/hls/*", videoH.ServeHLS)
+		r.Get("/api/videos/{videoID}/comments", videoH.ListComments)
+		r.Post("/api/videos/{videoID}/comments", videoH.CreateComment)
+		r.Put("/api/video-comments/{commentID}", videoH.UpdateComment)
+		r.Delete("/api/video-comments/{commentID}", videoH.DeleteComment)
 
 		// Analytics events
 		r.Post("/api/events", eventsH.Ingest)

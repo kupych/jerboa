@@ -1,0 +1,11 @@
+[Unit]
+Description=Jerboa 360° camera ingest, stitch, HLS transcode, and upload
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=best-effort
+# Give udisks2/automounter a moment to finish mounting the camera volume.
+ExecStartPre=/usr/bin/sleep 2
+ExecStart=%h/.local/bin/jerboa-sync video ingest

@@ -121,6 +121,26 @@
     uploader?: { display_name: string; email: string };
   }
 
+  interface VideoSummary {
+    id: string;
+    title: string;
+    description?: string;
+    projection: string;
+    duration_ms: number;
+    width: number;
+    height: number;
+    total_size: number;
+    has_poster: boolean;
+    set_id?: string;
+    set_name?: string;
+    track_id?: string;
+    track_title?: string;
+    comment_count?: number;
+    recorded_at?: string;
+    created_at: string;
+    uploader?: { display_name: string; email: string };
+  }
+
   let loading = $state(true);
   let feedItems = $state<ActivityItem[]>([]);
   let expandedGroups = $state(new Set<string>());
@@ -134,6 +154,9 @@
   let files = $state<BandFile[]>([]);
   let filesLoading = $state(false);
   let filesLoaded = $state(false);
+  let videos = $state<VideoSummary[]>([]);
+  let videosLoading = $state(false);
+  let videosLoaded = $state(false);
 
   // Sync tab: GarageBand projects backed up with jerboa-sync. They live in their
   // own tables, not band files, so they'd never show in the files tab.
@@ -232,6 +255,7 @@
     viewTab === "feed" ? "ACT" :
     viewTab === "songs" ? "SNG" :
     viewTab === "sets" ? "SET" :
+    viewTab === "videos" ? "VID" :
     viewTab === "tags" ? "TAG" :
     viewTab === "sync" ? "SYN" :
     "FIL"
@@ -240,6 +264,7 @@
     viewTab === "feed" ? "activity" :
     viewTab === "songs" ? "songs" :
     viewTab === "sets" ? "sets" :
+    viewTab === "videos" ? "videos" :
     viewTab === "tags" ? "tags" :
     viewTab === "sync" ? "sync" :
     "files"
@@ -248,6 +273,7 @@
     viewTab === "feed" ? feedGroups.length :
     viewTab === "songs" ? songs.length :
     viewTab === "sets" ? sets.length :
+    viewTab === "videos" ? videos.length :
     viewTab === "tags" ? taggedTracks.size :
     viewTab === "sync" ? mirrorProjects.length :
     files.length
@@ -260,6 +286,8 @@
     slug; // track dependency
     files = [];
     filesLoaded = false;
+    videos = [];
+    videosLoaded = false;
     mirrorProjects = [];
     mirrorLoaded = false;
     confirmingDelete = null;
@@ -316,6 +344,20 @@
   // /band/:slug/files has to trigger the load itself.
   $effect(() => {
     if (viewTab === "files" && !filesLoaded && !filesLoading) loadFiles();
+  });
+
+  async function loadVideos() {
+    videosLoading = true;
+    try {
+      videos = await api<VideoSummary[]>(`/api/bands/${slug}/videos`);
+      videosLoaded = true;
+    } finally {
+      videosLoading = false;
+    }
+  }
+
+  $effect(() => {
+    if (viewTab === "videos" && !videosLoaded && !videosLoading) loadVideos();
   });
 
   async function loadMirror() {
@@ -979,6 +1021,10 @@
           onclick={() => selectTab("sets")}
           class="label transition-colors {viewTab === 'sets' ? 'text-accent' : 'text-text-muted hover:text-text-secondary'}"
         >sets</button>
+        <button
+          onclick={() => selectTab("videos")}
+          class="label transition-colors {viewTab === 'videos' ? 'text-accent' : 'text-text-muted hover:text-text-secondary'}"
+        >videos</button>
         {#if taggedTracks.size > 0}
           <button
             onclick={() => selectTab("tags")}
@@ -1393,6 +1439,71 @@
         <p class="text-xs font-semibold text-text-muted/50 mb-4">
           To put a project back on a computer: <span class="font-mono">jerboa-sync --pull</span>
         </p>
+      {/if}
+    {/if}
+
+    {#if viewTab === "videos"}
+      {#if videosLoading}
+        <div class="sys-panel p-6 text-center">
+          <span class="label-sm text-text-muted font-mono animate-pulse">LOADING VIDEOS…</span>
+        </div>
+      {:else if videos.length === 0}
+        <div class="sys-empty mb-4">
+          <div class="sys-empty-code">VID // 00</div>
+          <div class="sys-empty-title text-text-primary mt-3">No 360° Videos Yet</div>
+          <p class="sys-empty-copy mt-3">
+            Plug in your 360 camera or run <span class="font-mono text-accent">jerboa-sync video ingest</span> to stitch, transcode to adaptive HLS, and upload directly here.
+          </p>
+        </div>
+      {:else}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+          {#each videos as vid (vid.id)}
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+              onclick={() => navigate(`/band/${slug}/video/${vid.id}`)}
+              class="sys-panel border-l-2 border-l-transparent hover:border-l-accent hover:border-accent/40 cursor-pointer group overflow-hidden transition-all"
+            >
+              <div class="relative aspect-video bg-black border-b border-border/50 overflow-hidden">
+                {#if vid.has_poster}
+                  <img
+                    src={`/api/bands/${slug}/videos/${vid.id}/hls/poster.jpg`}
+                    alt={vid.title}
+                    loading="lazy"
+                    class="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                  />
+                {:else}
+                  <div class="w-full h-full flex items-center justify-center text-text-muted/40 font-mono text-xs font-bold tracking-widest">
+                    {vid.projection === "equirect360" ? "360° VIDEO" : "VIDEO"}
+                  </div>
+                {/if}
+                {#if vid.projection === "equirect360"}
+                  <span class="absolute top-2 left-2 px-1.5 py-0.5 bg-black/80 border border-accent/60 text-accent text-[10px] font-bold tracking-widest font-mono">360°</span>
+                {/if}
+                {#if vid.duration_ms > 0}
+                  <span class="absolute bottom-2 right-2 px-1.5 py-0.5 bg-black/85 text-white text-[11px] font-semibold font-mono tabular-nums">
+                    {formatDuration(vid.duration_ms)}
+                  </span>
+                {/if}
+              </div>
+              <div class="p-3 space-y-1">
+                <h4 class="text-sm font-bold tracking-wider text-text-primary font-display group-hover:text-accent transition-colors truncate">{vid.title}</h4>
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-text-muted">
+                  <span>{formatRelativeTime(vid.recorded_at || vid.created_at)}</span>
+                  {#if vid.width > 0 && vid.height > 0}
+                    <span class="font-mono tabular-nums">{vid.width}×{vid.height}</span>
+                  {/if}
+                  {#if vid.set_name}
+                    <span class="text-accent truncate">SET: {vid.set_name}</span>
+                  {/if}
+                  {#if vid.comment_count}
+                    <span class="font-mono">{vid.comment_count} {vid.comment_count === 1 ? "note" : "notes"}</span>
+                  {/if}
+                </div>
+              </div>
+            </div>
+          {/each}
+        </div>
       {/if}
     {/if}
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch removable media mounts for 360° camera / SD card plug-in
+
+[Path]
+PathModified=/run/media/%u
+PathModified=/media/%u
+Unit=jerboa-video-ingest.service
+
+[Install]
+WantedBy=default.target

@@ -2,8 +2,10 @@
   import { onMount, onDestroy } from "svelte";
   import { api, apiPost, apiPatch, apiPut, apiDelete } from "../lib/api";
   import { navigate } from "../lib/stores/router";
-  import { formatDuration, setTypeCode, setTypeLabel } from "../lib/utils/format";
+  import { ws } from "../lib/ws";
+  import { formatDuration, formatTimestamp, setTypeCode, setTypeLabel } from "../lib/utils/format";
   import WaveformPlayer from "../lib/components/WaveformPlayer.svelte";
+  import Player360, { type VideoMarker } from "../lib/components/Player360.svelte";
   import { layoutWidth } from "../lib/stores/layoutWidth";
   import { losslessAudio, trackStreamUrl } from "../lib/stores/losslessAudio";
 
@@ -22,6 +24,7 @@
     custom_name?: string;
     start_ms?: number;
     end_ms?: number;
+    video_id?: string;
     notes?: string;
     song_name?: string;
   }
@@ -40,6 +43,16 @@
     uploader?: { display_name: string; email: string };
   }
 
+  interface Video {
+    id: string;
+    title: string;
+    projection: string;
+    duration_ms: number;
+    status: string;
+    has_poster: boolean;
+    set_id?: string;
+  }
+
   interface SetDetail {
     id: string;
     band_id: string;
@@ -50,14 +63,21 @@
     created_at: string;
     items: SetItem[];
     tracks: Track[];
+    videos?: Video[];
   }
 
   let set = $state<SetDetail | null>(null);
   let songs = $state<Song[]>([]);
   let allTracks = $state<Track[]>([]);
+  let allVideos = $state<Video[]>([]);
   let loading = $state(true);
   let error = $state("");
   let playerRef: ReturnType<typeof WaveformPlayer> | undefined = $state();
+  let videoPlayerRef: ReturnType<typeof Player360> | undefined = $state();
+  let videoCurrentMs = $state(0);
+  let selectedVideoId = $state("");
+  let pendingVideoSeekMs = $state(0);
+  let preferredWorkspace = $state<"audio" | "video">("audio");
 
   // Editing
   let editingName = $state(false);
@@ -84,17 +104,73 @@
   let taggingItemIndex = $state<number | null>(null);
   let taggingPhase = $state<"start" | "end">("start");
 
-  // Track assignment
+  // Track & video assignment
   let assigningTrack = $state(false);
+  let assigningVideo = $state(false);
+
+  // Combine Set Audio builder (stitch video audio + phone audio tracks into one continuous Track)
+  interface CombineSource {
+    kind: "video" | "track";
+    id: string;
+    label: string;
+    duration_ms: number;
+  }
+  let showCombine = $state(false);
+  let combineTitle = $state("");
+  let combineSources = $state<CombineSource[]>([]);
+  let combining = $state(false);
+  let combineError = $state("");
 
   let primaryTrack = $derived(set?.tracks?.[0] ?? null);
+  let readyVideos = $derived((set?.videos ?? []).filter((v) => v.status === "ready"));
+  let primaryVideo = $derived(
+    readyVideos.find((v) => v.id === selectedVideoId) ?? readyVideos[0] ?? null
+  );
+  let hasReadyTrack = $derived(Boolean(primaryTrack && primaryTrack.status === "ready"));
+  let hasReadyVideo = $derived(Boolean(primaryVideo));
+  let activeWorkspace = $derived<"audio" | "video" | "none">(
+    preferredWorkspace === "video" && hasReadyVideo ? "video" :
+    preferredWorkspace === "audio" && hasReadyTrack ? "audio" :
+    hasReadyTrack ? "audio" :
+    hasReadyVideo ? "video" :
+    "none"
+  );
   let streamUrl = $derived(
     primaryTrack ? trackStreamUrl(slug, primaryTrack.id, $losslessAudio) : ""
+  );
+  let activeVideoItems = $derived(
+    (set?.items ?? []).filter((item) =>
+      !primaryVideo ? false : item.video_id ? item.video_id === primaryVideo.id : readyVideos.length === 1
+    )
+  );
+  let videoMarkers = $derived<VideoMarker[]>(
+    activeVideoItems
+      .filter((item) => item.start_ms != null)
+      .map((item) => ({
+        id: `ch-${item.id || item.position}`,
+        timestamp_ms: item.start_ms!,
+        label: item.song_name || item.custom_name || `#${item.position + 1}`,
+        kind: "chapter" as const,
+      }))
+  );
+  let videoRegions = $derived(
+    activeVideoItems
+      .filter((item) => item.start_ms != null && item.end_ms != null)
+      .map((item, i) => ({
+        start_ms: item.start_ms!,
+        end_ms: item.end_ms!,
+        label: item.song_name || item.custom_name || `#${item.position + 1}`,
+        color: regionColors[i % regionColors.length],
+      }))
+  );
+  let totalVideoDurationMs = $derived(
+    readyVideos.reduce((sum, v) => sum + (v.duration_ms || 0), 0)
   );
   let setRuntimeMs = $derived(
     set
       ? Math.max(
           primaryTrack?.duration_ms ?? 0,
+          totalVideoDurationMs,
           ...set.items.map((item) => item.end_ms ?? 0)
         )
       : 0
@@ -133,14 +209,33 @@
     layoutWidth.set('index');
   });
 
+  $effect(() => {
+    if (set) {
+      ws.subscribe(`band:${set.band_id}`);
+      const off = ws.on("track.ready", () => {
+        api<SetDetail>(`/api/bands/${slug}/sets/${setId}`).then((updated) => {
+          if (set) {
+            set.tracks = updated.tracks;
+            set.videos = updated.videos ?? [];
+          }
+        }).catch(() => {});
+      });
+      return () => {
+        ws.unsubscribe(`band:${set!.band_id}`);
+        off();
+      };
+    }
+  });
+
   async function loadData() {
     loading = true;
     error = "";
     try {
-      [set, songs, allTracks] = await Promise.all([
+      [set, songs, allTracks, allVideos] = await Promise.all([
         api<SetDetail>(`/api/bands/${slug}/sets/${setId}`),
         api<Song[]>(`/api/bands/${slug}/songs`),
         api<Track[]>(`/api/bands/${slug}/tracks`),
+        api<Video[]>(`/api/bands/${slug}/videos`).catch(() => []),
       ]);
     } catch (e: any) {
       error = e?.message || "failed to load set";
@@ -199,6 +294,7 @@
           custom_name: item.custom_name || "",
           start_ms: item.start_ms ?? null,
           end_ms: item.end_ms ?? null,
+          video_id: item.video_id || null,
           notes: item.notes || "",
         })),
       });
@@ -290,6 +386,105 @@
     }
   }
 
+  async function assignVideoToSet(videoId: string) {
+    if (!set) return;
+    assigningVideo = true;
+    try {
+      await apiPatch(`/api/bands/${slug}/videos/${videoId}`, { set_id: setId });
+      const updated = await api<SetDetail>(`/api/bands/${slug}/sets/${setId}`);
+      set.videos = updated.videos ?? [];
+      allVideos = await api<Video[]>(`/api/bands/${slug}/videos`).catch(() => []);
+      if (!hasReadyTrack) preferredWorkspace = "video";
+    } finally {
+      assigningVideo = false;
+    }
+  }
+
+  async function unassignVideo(videoId: string) {
+    if (!set) return;
+    assigningVideo = true;
+    try {
+      await apiPatch(`/api/bands/${slug}/videos/${videoId}`, { clear_set: true });
+      const updated = await api<SetDetail>(`/api/bands/${slug}/sets/${setId}`);
+      set.videos = updated.videos ?? [];
+      allVideos = await api<Video[]>(`/api/bands/${slug}/videos`).catch(() => []);
+    } finally {
+      assigningVideo = false;
+    }
+  }
+
+  function openCombineBuilder() {
+    if (!set) return;
+    combineError = "";
+    combineTitle = `${set.name} (Full Audio)`;
+    const initial: CombineSource[] = [
+      ...readyVideos.map((v) => ({ kind: "video" as const, id: v.id, label: `360° ${v.title}`, duration_ms: v.duration_ms })),
+      ...set.tracks.filter((t) => t.status === "ready").map((t) => ({ kind: "track" as const, id: t.id, label: t.title, duration_ms: t.duration_ms })),
+    ];
+    combineSources = initial;
+    showCombine = true;
+  }
+
+  function moveCombineSource(from: number, to: number) {
+    if (to < 0 || to >= combineSources.length) return;
+    const next = [...combineSources];
+    const [m] = next.splice(from, 1);
+    next.splice(to, 0, m);
+    combineSources = next;
+  }
+
+  function removeCombineSource(index: number) {
+    combineSources = combineSources.filter((_, i) => i !== index);
+  }
+
+  function addExtraCombineTrack(trackId: string) {
+    const t = allTracks.find((x) => x.id === trackId);
+    if (!t) return;
+    combineSources = [...combineSources, { kind: "track", id: t.id, label: t.title, duration_ms: t.duration_ms }];
+  }
+
+  async function runCombineAudio() {
+    if (!set || combineSources.length === 0 || combining) return;
+    combining = true;
+    combineError = "";
+    try {
+      await apiPost(`/api/bands/${slug}/sets/${setId}/combine-audio`, {
+        title: combineTitle.trim() || `${set.name} (Full Audio)`,
+        sources: combineSources.map((s) => ({ kind: s.kind, id: s.id })),
+      });
+      showCombine = false;
+      const updated = await api<SetDetail>(`/api/bands/${slug}/sets/${setId}`);
+      set.tracks = updated.tracks;
+    } catch (e: any) {
+      combineError = e?.message || "Failed to combine audio";
+    } finally {
+      combining = false;
+    }
+  }
+
+  function selectVideo(videoId: string, seekMs = 0) {
+    selectedVideoId = videoId;
+    preferredWorkspace = "video";
+    if (primaryVideo?.id === videoId && videoPlayerRef) {
+      if (seekMs > 0) videoPlayerRef.seekTo(seekMs);
+    } else {
+      pendingVideoSeekMs = seekMs;
+    }
+  }
+
+  function seekActivePlayer(item: SetItem) {
+    if (item.start_ms == null) return;
+    if (item.video_id && readyVideos.some((v) => v.id === item.video_id)) {
+      selectVideo(item.video_id, item.start_ms);
+      return;
+    }
+    if (activeWorkspace === "video" && videoPlayerRef) {
+      videoPlayerRef.seekTo(item.start_ms);
+    } else if (playerRef) {
+      playerRef.seekTo(item.start_ms);
+    }
+  }
+
   function enterTaggingMode() {
     tagging = true;
     taggingItemIndex = 0;
@@ -308,10 +503,16 @@
 
     if (taggingPhase === "start") {
       item.start_ms = ms;
+      if (activeWorkspace === "video" && primaryVideo) {
+        item.video_id = primaryVideo.id;
+      }
       taggingPhase = "end";
       set.items = [...set.items];
     } else {
       item.end_ms = ms;
+      if (activeWorkspace === "video" && primaryVideo && !item.video_id) {
+        item.video_id = primaryVideo.id;
+      }
       set.items = [...set.items];
       // Advance to next item
       if (taggingItemIndex < set.items.length - 1) {
@@ -368,6 +569,9 @@
   );
   let assignableTracks = $derived(
     allTracks.filter((t) => t.status === "ready" && !t.set_id)
+  );
+  let assignableVideos = $derived(
+    allVideos.filter((v) => v.status === "ready" && !v.set_id)
   );
 
   // Mobile: which rows have timestamp inputs expanded
@@ -472,7 +676,7 @@
               class="px-4 py-2 border border-border label-sm text-text-muted hover:text-text-secondary transition-colors"
             >cancel tagging</button>
           {:else}
-            {#if primaryTrack && set.items.length > 0}
+            {#if (hasReadyTrack || hasReadyVideo) && set.items.length > 0}
               <button
                 onclick={enterTaggingMode}
                 class="px-4 py-2 border border-border hover:border-accent/60 label-sm text-text-muted hover:text-accent transition-colors"
@@ -506,14 +710,23 @@
           {#if taggingItemIndex != null && set.items[taggingItemIndex]}
             <p class="label-sm text-text-secondary mt-2 truncate">
               {itemDisplayName(set.items[taggingItemIndex])}
-              <span class="text-text-muted/60 ml-1">/ click waveform to set {taggingPhase}</span>
+              <span class="text-text-muted/60 ml-1">
+                / {activeWorkspace === "video" ? `scrub 360° video & click set ${taggingPhase}` : `click waveform to set ${taggingPhase}`}
+              </span>
             </p>
           {/if}
         </div>
-        <div class="shrink-0 text-right">
+        <div class="shrink-0 text-right flex flex-col items-end">
           <div class="sys-code text-text-muted/50">{String((taggingItemIndex ?? 0) + 1).padStart(2, "0")} / {String(set.items.length).padStart(2, "0")}</div>
-          <div class="label-sm text-accent mt-2">{taggingPhase} point</div>
-          <button onclick={exitTaggingMode} class="label-sm text-text-muted hover:text-text-primary transition-colors mt-3">exit mode</button>
+          {#if activeWorkspace === "video"}
+            <button
+              onclick={() => handleTaggingClick(videoCurrentMs)}
+              class="mt-2 px-3 py-1.5 bg-accent hover:bg-accent-hover text-bg-primary label-sm font-bold font-mono tabular-nums"
+            >set {taggingPhase} @ {formatTimestamp(videoCurrentMs)}</button>
+          {:else}
+            <div class="label-sm text-accent mt-2">{taggingPhase} point</div>
+          {/if}
+          <button onclick={exitTaggingMode} class="label-sm text-text-muted hover:text-text-primary transition-colors mt-2">exit mode</button>
         </div>
       </div>
     {/if}
@@ -555,8 +768,14 @@
                 <!-- Name -->
                 <button
                   class="text-sm font-semibold tracking-wide text-text-primary font-display flex-1 min-w-0 truncate text-left {item.start_ms != null ? 'hover:text-accent transition-colors' : ''}"
-                  onclick={(e) => { e.stopPropagation(); if (item.start_ms != null && playerRef) playerRef.seekTo(item.start_ms); }}
+                  onclick={(e) => { e.stopPropagation(); seekActivePlayer(item); }}
                 >{itemDisplayName(item)}</button>
+                {#if readyVideos.length > 1 && item.video_id}
+                  {@const vIdx = readyVideos.findIndex((v) => v.id === item.video_id)}
+                  {#if vIdx >= 0}
+                    <span class="px-1 py-0.5 bg-accent/15 text-accent text-[10px] font-bold font-mono shrink-0" title={readyVideos[vIdx].title}>V{vIdx + 1}</span>
+                  {/if}
+                {/if}
 
                 <!-- Tagging active indicator -->
                 {#if tagging && taggingItemIndex === index}
@@ -638,17 +857,18 @@
       <!-- Right column: recordings + waveform workspace -->
       <div class="min-w-0 mt-8 md:mt-0 space-y-6">
 
-        <!-- Recordings -->
+        <!-- Recordings & 360° Videos -->
         <div>
           <div class="sys-section-head mb-3">
-            <h3 class="sys-kicker">REC // recordings</h3>
-            <span class="sys-code text-text-muted/50">{set.tracks.length} assigned</span>
+            <h3 class="sys-kicker">REC // audio &amp; 360° video</h3>
+            <span class="sys-code text-text-muted/50">{set.tracks.length + (set.videos?.length ?? 0)} assigned</span>
           </div>
-          {#if set.tracks.length > 0}
+          {#if set.tracks.length > 0 || (set.videos && set.videos.length > 0)}
             <div class="space-y-1 mb-3">
               {#each set.tracks as track}
                 <div class="bg-bg-surface border border-border px-4 py-3 flex items-center justify-between gap-4">
                   <div class="flex items-center gap-3 min-w-0">
+                    <span class="px-1.5 py-0.5 bg-bg-primary border border-border text-[10px] font-bold font-mono text-text-muted shrink-0">AUD</span>
                     <button onclick={() => navigate(`/band/${slug}/track/${track.id}`)} class="text-sm font-semibold tracking-wide text-text-primary font-display hover:text-accent transition-colors truncate">{track.title}</button>
                     {#if track.status === "ready"}
                       <span class="label-sm text-text-muted font-mono shrink-0">{formatDuration(track.duration_ms)}</span>
@@ -659,54 +879,193 @@
                   <button onclick={() => unassignTrack(track.id)} disabled={assigningTrack} class="label-sm text-text-muted hover:text-danger transition-colors shrink-0">remove</button>
                 </div>
               {/each}
+              {#each (set.videos ?? []) as vid, vIdx}
+                <div class="bg-bg-surface border px-4 py-3 flex items-center justify-between gap-4 {activeWorkspace === 'video' && primaryVideo?.id === vid.id ? 'border-accent/60' : 'border-border'}">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <button
+                      onclick={() => selectVideo(vid.id)}
+                      title="Load in 360° workspace"
+                      class="px-1.5 py-0.5 border text-[10px] font-bold font-mono shrink-0 transition-colors {activeWorkspace === 'video' && primaryVideo?.id === vid.id ? 'bg-accent text-bg-primary border-accent' : 'bg-accent/15 border-accent/40 text-accent hover:bg-accent/25'}"
+                    >{(set.videos?.length ?? 0) > 1 ? `V${vIdx + 1}` : (vid.projection === "equirect360" ? "360°" : "VID")}</button>
+                    <button onclick={() => selectVideo(vid.id)} class="text-sm font-semibold tracking-wide text-text-primary font-display hover:text-accent transition-colors truncate text-left">{vid.title}</button>
+                    {#if vid.duration_ms > 0}
+                      <span class="label-sm text-text-muted font-mono shrink-0">{formatDuration(vid.duration_ms)}</span>
+                    {/if}
+                  </div>
+                  <div class="flex items-center gap-3 shrink-0">
+                    <button onclick={() => navigate(`/band/${slug}/video/${vid.id}`)} class="label-sm text-text-muted hover:text-accent transition-colors">open</button>
+                    <button onclick={() => unassignVideo(vid.id)} disabled={assigningVideo} class="label-sm text-text-muted hover:text-danger transition-colors">remove</button>
+                  </div>
+                </div>
+              {/each}
             </div>
           {/if}
-          {#if assignableTracks.length > 0}
-            <select
-              onchange={(e) => { const val = (e.target as HTMLSelectElement).value; if (val) { assignTrackToSet(val); (e.target as HTMLSelectElement).value = ""; } }}
-              disabled={assigningTrack}
-              class="bg-bg-surface border border-border px-4 py-2.5 text-sm text-text-secondary focus:outline-none focus:border-accent transition-colors w-full"
-            >
-              <option value="">+ assign recording...</option>
-              {#each assignableTracks as track}
-                <option value={track.id}>{track.title} ({formatDuration(track.duration_ms)})</option>
-              {/each}
-            </select>
-          {:else if set.tracks.length === 0}
-            <div class="sys-empty">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {#if assignableTracks.length > 0}
+              <select
+                onchange={(e) => { const val = (e.target as HTMLSelectElement).value; if (val) { assignTrackToSet(val); (e.target as HTMLSelectElement).value = ""; } }}
+                disabled={assigningTrack}
+                class="bg-bg-surface border border-border px-3 py-2 text-sm font-semibold text-text-secondary focus:outline-none focus:border-accent transition-colors w-full"
+              >
+                <option value="">+ assign audio recording...</option>
+                {#each assignableTracks as track}
+                  <option value={track.id}>{track.title} ({formatDuration(track.duration_ms)})</option>
+                {/each}
+              </select>
+            {/if}
+            {#if assignableVideos.length > 0}
+              <select
+                onchange={(e) => { const val = (e.target as HTMLSelectElement).value; if (val) { assignVideoToSet(val); (e.target as HTMLSelectElement).value = ""; } }}
+                disabled={assigningVideo}
+                class="bg-bg-surface border border-border px-3 py-2 text-sm font-semibold text-text-secondary focus:outline-none focus:border-accent transition-colors w-full"
+              >
+                <option value="">+ assign 360° video...</option>
+                {#each assignableVideos as vid}
+                  <option value={vid.id}>{vid.title} ({formatDuration(vid.duration_ms)})</option>
+                {/each}
+              </select>
+            {/if}
+          </div>
+          {#if set.tracks.length === 0 && (set.videos?.length ?? 0) === 0 && assignableTracks.length === 0 && assignableVideos.length === 0}
+            <div class="sys-empty mt-2">
               <div class="sys-empty-code">REC // 00</div>
-              <div class="sys-empty-title text-text-primary mt-3">No Recordings</div>
-              <p class="sys-empty-copy mt-3">Assign one take to this set so the timestamp workspace has a source track to tag against.</p>
+              <div class="sys-empty-title text-text-primary mt-3">No Recordings or Videos</div>
+              <p class="sys-empty-copy mt-3">Assign an audio take or 360° video to this set so the timestamp workspace has a source to tag against.</p>
+            </div>
+          {/if}
+
+          {#if readyVideos.length > 0 || set.tracks.filter((t) => t.status === "ready").length > 1}
+            <div class="mt-3">
+              {#if !showCombine}
+                <button
+                  onclick={openCombineBuilder}
+                  class="px-3 py-1.5 bg-bg-surface border border-border hover:border-accent/60 label-sm text-text-secondary hover:text-accent transition-colors"
+                >+ build audio-only track from video &amp; recordings</button>
+              {:else}
+                <div class="bg-bg-surface border border-accent/40 p-3 space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="label-sm text-accent">COMBINE AUDIO // ordered parts</span>
+                    <button onclick={() => (showCombine = false)} class="label-sm text-text-muted hover:text-text-primary">close</button>
+                  </div>
+                  <input
+                    type="text"
+                    bind:value={combineTitle}
+                    placeholder="Combined track title"
+                    class="w-full bg-bg-primary border border-border px-3 py-1.5 text-sm font-semibold text-text-primary focus:outline-none focus:border-accent"
+                  />
+                  <div class="space-y-1">
+                    {#each combineSources as src, i (src.kind + ":" + src.id + ":" + i)}
+                      <div class="flex items-center gap-2 px-2.5 py-1.5 bg-bg-primary border border-border text-xs font-semibold">
+                        <span class="font-mono text-text-muted/60 w-4">{i + 1}.</span>
+                        <span class="px-1 py-0.5 text-[10px] font-bold font-mono {src.kind === 'video' ? 'bg-accent/15 text-accent' : 'bg-bg-surface text-text-muted border border-border'}">{src.kind === "video" ? "VID" : "AUD"}</span>
+                        <span class="flex-1 truncate text-text-primary">{src.label}</span>
+                        {#if src.duration_ms > 0}
+                          <span class="font-mono text-text-muted tabular-nums">{formatDuration(src.duration_ms)}</span>
+                        {/if}
+                        <button onclick={() => moveCombineSource(i, i - 1)} disabled={i === 0} class="text-text-muted hover:text-accent disabled:opacity-20 px-1" title="Move up">&uarr;</button>
+                        <button onclick={() => moveCombineSource(i, i + 1)} disabled={i === combineSources.length - 1} class="text-text-muted hover:text-accent disabled:opacity-20 px-1" title="Move down">&darr;</button>
+                        <button onclick={() => removeCombineSource(i)} class="text-text-muted hover:text-danger px-1" title="Remove">&times;</button>
+                      </div>
+                    {/each}
+                  </div>
+                  {#if allTracks.filter((t) => t.status === "ready").length > 0}
+                    <select
+                      onchange={(e) => { const v = (e.target as HTMLSelectElement).value; if (v) { addExtraCombineTrack(v); (e.target as HTMLSelectElement).value = ""; } }}
+                      class="w-full bg-bg-primary border border-border px-2.5 py-1.5 text-xs font-semibold text-text-secondary focus:outline-none focus:border-accent"
+                    >
+                      <option value="">+ append another audio recording (e.g. phone backup)...</option>
+                      {#each allTracks.filter((t) => t.status === "ready") as t}
+                        <option value={t.id}>{t.title} ({formatDuration(t.duration_ms)})</option>
+                      {/each}
+                    </select>
+                  {/if}
+                  {#if combineError}
+                    <div class="text-xs font-semibold text-danger">{combineError}</div>
+                  {/if}
+                  <div class="flex items-center gap-3">
+                    <button
+                      onclick={runCombineAudio}
+                      disabled={combining || combineSources.length === 0}
+                      class="px-3.5 py-1.5 bg-accent hover:bg-accent-hover disabled:opacity-50 text-bg-primary label-sm font-bold"
+                    >{combining ? "starting…" : `stitch ${combineSources.length} part${combineSources.length === 1 ? "" : "s"} into audio track`}</button>
+                    <span class="text-xs font-semibold text-text-muted">Runs in background; playable in Car Mode &amp; waveform.</span>
+                  </div>
+                </div>
+              {/if}
             </div>
           {/if}
         </div>
 
-        <!-- Waveform workspace -->
-        {#if primaryTrack && primaryTrack.status === "ready"}
-          <div class="sys-section-head border-b-0 mt-4">
-            <span class="sys-kicker">TIM // timestamp workspace</span>
-            <span class="sys-code text-text-muted/45 truncate">{primaryTrack.title}</span>
-          </div>
-          <div class="border border-border bg-bg-surface {tagging ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg-primary' : ''}">
-            <div class="overflow-x-auto">
-              <WaveformPlayer
-                bind:this={playerRef}
-                src={streamUrl}
-                peaks={primaryTrack.waveform_data}
-                duration={primaryTrack.duration_ms}
-                regions={regions()}
-                clickToTag={tagging}
-                onTimestampClick={tagging ? handleTaggingClick : undefined}
-                minPxPerMin={120}
-                height={300}
-              />
+        <!-- Timestamp workspace (Audio Waveform and/or 360° Video) -->
+        {#if activeWorkspace !== "none"}
+          <div class="sys-section-head border-b-0 mt-4 flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="sys-kicker">TIM // timestamp workspace</span>
+              <span class="sys-code text-text-muted/45 truncate">
+                {activeWorkspace === "video" ? primaryVideo?.title : primaryTrack?.title}
+              </span>
             </div>
+            {#if hasReadyTrack && hasReadyVideo}
+              <div class="flex items-center border border-border">
+                <button
+                  onclick={() => (preferredWorkspace = "audio")}
+                  class="px-2.5 py-1 text-[11px] font-bold font-mono transition-colors {activeWorkspace === 'audio' ? 'bg-accent text-bg-primary' : 'text-text-muted hover:text-text-primary'}"
+                >AUDIO</button>
+                <button
+                  onclick={() => (preferredWorkspace = "video")}
+                  class="px-2.5 py-1 text-[11px] font-bold font-mono transition-colors {activeWorkspace === 'video' ? 'bg-accent text-bg-primary' : 'text-text-muted hover:text-text-primary'}"
+                >360° VIDEO</button>
+              </div>
+            {/if}
           </div>
+
+          {#if activeWorkspace === "audio" && primaryTrack}
+            <div class="border border-border bg-bg-surface {tagging ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg-primary' : ''}">
+              <div class="overflow-x-auto">
+                <WaveformPlayer
+                  bind:this={playerRef}
+                  src={streamUrl}
+                  peaks={primaryTrack.waveform_data}
+                  duration={primaryTrack.duration_ms}
+                  regions={regions()}
+                  clickToTag={tagging}
+                  onTimestampClick={tagging ? handleTaggingClick : undefined}
+                  minPxPerMin={120}
+                  height={300}
+                />
+              </div>
+            </div>
+          {:else if activeWorkspace === "video" && primaryVideo}
+            {#if readyVideos.length > 1}
+              <div class="flex flex-wrap gap-1.5 mb-2">
+                {#each readyVideos as vid, vIdx}
+                  <button
+                    onclick={() => selectVideo(vid.id)}
+                    class="px-2.5 py-1 border text-xs font-semibold font-mono transition-colors {primaryVideo.id === vid.id ? 'bg-accent text-bg-primary border-accent' : 'bg-bg-surface border-border text-text-muted hover:text-text-primary hover:border-accent/50'}"
+                  >V{vIdx + 1}: {vid.title}</button>
+                {/each}
+              </div>
+            {/if}
+            <div class="{tagging ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg-primary' : ''}">
+              {#key primaryVideo.id}
+                <Player360
+                  bind:this={videoPlayerRef}
+                  src={`/api/bands/${slug}/videos/${primaryVideo.id}/hls/master.m3u8`}
+                  poster={primaryVideo.has_poster ? `/api/bands/${slug}/videos/${primaryVideo.id}/hls/poster.jpg` : ""}
+                  projection={primaryVideo.projection}
+                  markers={videoMarkers}
+                  regions={videoRegions}
+                  initialTimeMs={pendingVideoSeekMs}
+                  onTimeUpdate={(ms) => (videoCurrentMs = ms)}
+                />
+              {/key}
+            </div>
+          {/if}
         {:else}
           <div class="sys-empty">
             <div class="sys-empty-code">TIM // ---</div>
             <div class="sys-empty-title text-text-primary mt-3">Workspace Idle</div>
-            <p class="sys-empty-copy mt-3">Assign a ready recording to unlock the timestamp canvas. This area becomes the main tagging surface once audio is attached.</p>
+            <p class="sys-empty-copy mt-3">Assign a ready audio recording or 360° video to unlock the timestamp tagging workspace.</p>
           </div>
         {/if}
 

@@ -168,6 +168,13 @@ func (h *Hub) canAccess(ctx context.Context, user *models.User, channel string) 
 		}
 		ok, _ := CheckBandAccess(h.queries, ctx, track.BandID, user.ID, user.IsAdmin)
 		return ok
+	case "video":
+		video, err := h.queries.GetVideo(ctx, id)
+		if err != nil || video == nil {
+			return false
+		}
+		ok, _ := CheckBandAccess(h.queries, ctx, video.BandID, user.ID, user.IsAdmin)
+		return ok
 	}
 	return false
 }

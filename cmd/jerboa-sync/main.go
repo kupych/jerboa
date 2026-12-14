@@ -53,9 +53,11 @@ const usage = `usage: jerboa-sync [flags] [project.band | folder ...]
        jerboa-sync status
        jerboa-sync forget PATH
        jerboa-sync delete PROJECT
+       jerboa-sync video <ingest|process|status|config> [flags]
 
-Backs up GarageBand projects to your band, file by file, and syncs Reaper
-sessions when run inside a Reaper project folder.
+Backs up GarageBand projects to your band, file by file, syncs Reaper
+sessions when run inside a Reaper project folder, and automates 360° camera
+video ingest -> stitch -> adaptive HLS -> upload.
 
 Projects you name — on the command line, by dropping them on the Jerboa Sync
 app, or with Finder's "Sync to Jerboa" — are remembered. Run it with no
@@ -67,6 +69,7 @@ commands:
   forget PATH         stop syncing a remembered project or folder
   delete PROJECT      delete a project's backup for the whole band (admins only;
                       never touches anyone's local copy)
+  video ...           360° video ingest, stitch, HLS transcode, and upload pipeline
 
 flags:
   --pull              pick a session/project from the server and download it
@@ -125,6 +128,8 @@ func main() {
 				}
 			}
 			return
+		case "video":
+			finish(runVideoCmd(args[1:]))
 		}
 	}
 

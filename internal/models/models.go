@@ -132,6 +132,7 @@ type Set struct {
 	ItemCount  int        `json:"item_count,omitempty"`
 	Items      []SetItem  `json:"items"`
 	Tracks     []Track    `json:"tracks"`
+	Videos     []Video    `json:"videos"`
 }
 
 type SetItem struct {
@@ -142,6 +143,7 @@ type SetItem struct {
 	CustomName string     `json:"custom_name,omitempty"`
 	StartMS    *int64     `json:"start_ms,omitempty"`
 	EndMS      *int64     `json:"end_ms,omitempty"`
+	VideoID    *uuid.UUID `json:"video_id,omitempty"`
 	Notes      string     `json:"notes,omitempty"`
 	SongName   string     `json:"song_name,omitempty"`
 }
@@ -338,4 +340,46 @@ type Comment struct {
 	UpdatedAt   time.Time  `json:"updated_at"`
 	User        *User      `json:"user,omitempty"`
 	Replies     []Comment  `json:"replies,omitempty"`
+}
+
+type Video struct {
+	ID            uuid.UUID  `json:"id"`
+	BandID        uuid.UUID  `json:"band_id"`
+	UploadedBy    *uuid.UUID `json:"uploaded_by,omitempty"`
+	Title         string     `json:"title"`
+	Description   string     `json:"description,omitempty"`
+	SourceKey     string     `json:"source_key,omitempty"`
+	StoragePrefix string     `json:"-"`
+	Projection    string     `json:"projection"`
+	Status        string     `json:"status"`
+	DurationMS    int64      `json:"duration_ms"`
+	Width         int        `json:"width"`
+	Height        int        `json:"height"`
+	FPS           float64    `json:"fps"`
+	TotalSize     int64      `json:"total_size"`
+	HasPoster     bool       `json:"has_poster"`
+	SetID         *uuid.UUID `json:"set_id,omitempty"`
+	TrackID       *uuid.UUID `json:"track_id,omitempty"`
+	RecordedAt    *time.Time `json:"recorded_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	Uploader      *User      `json:"uploader,omitempty"`
+	SetName       string     `json:"set_name,omitempty"`
+	TrackTitle    string     `json:"track_title,omitempty"`
+	CommentCount  int        `json:"comment_count,omitempty"`
+}
+
+type VideoComment struct {
+	ID          uuid.UUID      `json:"id"`
+	VideoID     uuid.UUID      `json:"video_id"`
+	UserID      *uuid.UUID     `json:"user_id,omitempty"`
+	ParentID    *uuid.UUID     `json:"parent_id,omitempty"`
+	Body        string         `json:"body"`
+	TimestampMS *int64         `json:"timestamp_ms,omitempty"`
+	YawDeg      *float64       `json:"yaw_deg,omitempty"`
+	PitchDeg    *float64       `json:"pitch_deg,omitempty"`
+	FovDeg      *float64       `json:"fov_deg,omitempty"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+	User        *User          `json:"user,omitempty"`
+	Replies     []VideoComment `json:"replies,omitempty"`
 }
