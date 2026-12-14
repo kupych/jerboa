@@ -12,11 +12,20 @@
     fov_deg?: number | null;
   }
 
+  export interface VideoRegion {
+    start_ms: number;
+    end_ms: number;
+    label: string;
+    color: string;
+  }
+
   let {
     src,
     poster = "",
     projection = "equirect360",
     markers = [],
+    regions = [],
+    initialTimeMs = 0,
     onTimeUpdate,
     onViewChange,
   }: {
@@ -24,6 +33,8 @@
     poster?: string;
     projection?: string;
     markers?: VideoMarker[];
+    regions?: VideoRegion[];
+    initialTimeMs?: number;
     onTimeUpdate?: (ms: number) => void;
     onViewChange?: (yawDeg: number, pitchDeg: number, fovDeg: number) => void;
   } = $props();
@@ -697,9 +708,15 @@
     onTimeUpdate?.(Math.round(currentTime * 1000));
   }
 
+  let appliedInitialSeek = false;
   function onVideoLoadedMeta() {
     if (!videoEl) return;
     duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+    if (!appliedInitialSeek && initialTimeMs > 0) {
+      appliedInitialSeek = true;
+      videoEl.currentTime = initialTimeMs / 1000;
+      currentTime = videoEl.currentTime;
+    }
     loading = false;
   }
 
@@ -811,6 +828,19 @@
     <!-- Timeline bar with chapter & comment markers -->
     <div class="relative h-5 flex items-center mb-1.5">
       <div class="relative w-full h-1.5 bg-white/20">
+        {#if duration > 0}
+          {#each regions as reg}
+            {@const leftPct = clamp((reg.start_ms / 1000 / duration) * 100, 0, 100)}
+            {@const widthPct = clamp(((reg.end_ms - reg.start_ms) / 1000 / duration) * 100, 0, 100 - leftPct)}
+            {#if widthPct > 0}
+              <div
+                class="absolute -inset-y-1 pointer-events-none"
+                style="left: {leftPct}%; width: {widthPct}%; background: {reg.color};"
+                title={reg.label}
+              ></div>
+            {/if}
+          {/each}
+        {/if}
         <div class="absolute inset-y-0 left-0 bg-white/30" style="width: {bufferedPct}%"></div>
         <div class="absolute inset-y-0 left-0 bg-accent" style="width: {progressPct}%"></div>
 

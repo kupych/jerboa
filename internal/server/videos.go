@@ -309,18 +309,26 @@ func (h *VideoHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var setItems []models.SetItem
+	var setVideos []models.Video
 	if v.SetID != nil {
 		if items, err := h.queries.ListSetItems(r.Context(), *v.SetID); err == nil {
 			setItems = items
+		}
+		if vids, err := h.queries.ListVideosBySet(r.Context(), *v.SetID); err == nil {
+			setVideos = vids
 		}
 	}
 	if setItems == nil {
 		setItems = []models.SetItem{}
 	}
+	if setVideos == nil {
+		setVideos = []models.Video{}
+	}
 
 	writeJSON(w, map[string]any{
-		"video":     v,
-		"set_items": setItems,
+		"video":      v,
+		"set_items":  setItems,
+		"set_videos": setVideos,
 	})
 }
 

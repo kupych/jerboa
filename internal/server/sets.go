@@ -168,6 +168,16 @@ func (h *SetHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	set.Tracks = tracks
 
+	videos, err := h.queries.ListVideosBySet(r.Context(), set.ID)
+	if err != nil {
+		http.Error(w, `{"error":"internal"}`, http.StatusInternalServerError)
+		return
+	}
+	if videos == nil {
+		videos = []models.Video{}
+	}
+	set.Videos = videos
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(set)
 }
@@ -330,6 +340,7 @@ func (h *SetHandler) ReplaceItems(w http.ResponseWriter, r *http.Request) {
 			CustomName string     `json:"custom_name"`
 			StartMS    *int64     `json:"start_ms"`
 			EndMS      *int64     `json:"end_ms"`
+			VideoID    *uuid.UUID `json:"video_id"`
 			Notes      string     `json:"notes"`
 		} `json:"items"`
 	}
@@ -345,6 +356,7 @@ func (h *SetHandler) ReplaceItems(w http.ResponseWriter, r *http.Request) {
 			CustomName: it.CustomName,
 			StartMS:    it.StartMS,
 			EndMS:      it.EndMS,
+			VideoID:    it.VideoID,
 			Notes:      it.Notes,
 		}
 	}

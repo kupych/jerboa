@@ -54,6 +54,43 @@ func (q *Queries) ListVideos(ctx context.Context, bandID uuid.UUID, includeUploa
 	return out, rows.Err()
 }
 
+func (q *Queries) ListVideosBySet(ctx context.Context, setID uuid.UUID) ([]models.Video, error) {
+	rows, err := q.pool.Query(ctx, `
+		SELECT v.id, v.band_id, v.uploaded_by, v.title, v.description, v.source_key,
+		       v.storage_prefix, v.projection, v.status, v.duration_ms, v.width, v.height,
+		       v.fps, v.total_size, v.has_poster, v.set_id, v.track_id, v.recorded_at, v.created_at,
+		       COALESCE(u.display_name, ''), COALESCE(u.email, ''),
+		       (SELECT COUNT(*) FROM video_comments vc WHERE vc.video_id = v.id)
+		FROM videos v
+		LEFT JOIN users u ON u.id = v.uploaded_by
+		WHERE v.set_id = $1 AND v.status = 'ready'
+		ORDER BY COALESCE(v.recorded_at, v.created_at) ASC, v.created_at ASC
+	`, setID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.Video
+	for rows.Next() {
+		var v models.Video
+		var uName, uEmail string
+		if err := rows.Scan(
+			&v.ID, &v.BandID, &v.UploadedBy, &v.Title, &v.Description, &v.SourceKey,
+			&v.StoragePrefix, &v.Projection, &v.Status, &v.DurationMS, &v.Width, &v.Height,
+			&v.FPS, &v.TotalSize, &v.HasPoster, &v.SetID, &v.TrackID, &v.RecordedAt, &v.CreatedAt,
+			&uName, &uEmail, &v.CommentCount,
+		); err != nil {
+			return nil, err
+		}
+		if v.UploadedBy != nil {
+			v.Uploader = &models.User{ID: *v.UploadedBy, DisplayName: uName, Email: uEmail}
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 func (q *Queries) GetVideo(ctx context.Context, videoID uuid.UUID) (*models.Video, error) {
 	var v models.Video
 	var uName, uEmail string

@@ -132,6 +132,7 @@ type Set struct {
 	ItemCount  int        `json:"item_count,omitempty"`
 	Items      []SetItem  `json:"items"`
 	Tracks     []Track    `json:"tracks"`
+	Videos     []Video    `json:"videos"`
 }
 
 type SetItem struct {
@@ -142,6 +143,7 @@ type SetItem struct {
 	CustomName string     `json:"custom_name,omitempty"`
 	StartMS    *int64     `json:"start_ms,omitempty"`
 	EndMS      *int64     `json:"end_ms,omitempty"`
+	VideoID    *uuid.UUID `json:"video_id,omitempty"`
 	Notes      string     `json:"notes,omitempty"`
 	SongName   string     `json:"song_name,omitempty"`
 }
