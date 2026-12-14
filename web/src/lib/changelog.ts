@@ -6,6 +6,13 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: "0.29.0",
+    date: "2026-12-13",
+    summary: [
+      "We got videos now, motherfuckers!"
+    ]
+  },
+  {
     version: "0.28.0",
     date: "2026-10-26",
     summary: [
@@ -26,7 +33,7 @@ export const changelog: ChangelogEntry[] = [
       "GarageBand sync (i hope)"
     ]
   },
-  {   
+  {
     version: "0.24.0",
     date: "2026-05-23",
     summary: [
@@ -91,7 +98,7 @@ export const changelog: ChangelogEntry[] = [
       "Check out that new 'Files' tab - upload any file you desire. But not too much. SSDs don't grow on trees."
     ]
   },
-  { 
+  {
     version: "0.13.0",
     date: "2026-04-04",
     summary: [
