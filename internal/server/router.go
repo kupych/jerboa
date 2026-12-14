@@ -47,7 +47,7 @@ func NewRouter(cfg *config.Config, queries *db.Queries, authProvider *auth.Provi
 	demucsH := NewDemucsHandler(queries, store, processor, hub, mix, cfg.ReplicateToken, cfg.ReplicateDemucsModel)
 	activityH := NewActivityHandler(queries)
 	fileH := NewFileHandler(queries, s3, cfg.MaxFileMB)
-	videoH := NewVideoHandler(queries, s3, hub)
+	videoH := NewVideoHandler(queries, store, s3, processor, hub, cfg.FFmpegPath)
 	syncH := NewSyncHandler(queries, store, processor, hub, cfg.MaxUploadMB, cfg.BinDir, mirrorS3, cfg.MaxFileMB)
 	pairH := NewPairHandler(queries, cfg.BaseURL)
 
@@ -220,6 +220,8 @@ func NewRouter(cfg *config.Config, queries *db.Queries, authProvider *auth.Provi
 		r.Delete("/api/bands/{slug}/videos/{videoID}", videoH.Delete)
 		r.Post("/api/bands/{slug}/videos/{videoID}/upload-urls", videoH.PresignUploadURLs)
 		r.Post("/api/bands/{slug}/videos/{videoID}/complete", videoH.Complete)
+		r.Post("/api/bands/{slug}/videos/{videoID}/extract-audio", videoH.ExtractAudio)
+		r.Post("/api/bands/{slug}/sets/{setID}/combine-audio", videoH.CombineSetAudio)
 		r.Get("/api/bands/{slug}/videos/{videoID}/hls/*", videoH.ServeHLS)
 		r.Get("/api/videos/{videoID}/comments", videoH.ListComments)
 		r.Post("/api/videos/{videoID}/comments", videoH.CreateComment)

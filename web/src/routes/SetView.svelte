@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { api, apiPost, apiPatch, apiPut, apiDelete } from "../lib/api";
   import { navigate } from "../lib/stores/router";
+  import { ws } from "../lib/ws";
   import { formatDuration, formatTimestamp, setTypeCode, setTypeLabel } from "../lib/utils/format";
   import WaveformPlayer from "../lib/components/WaveformPlayer.svelte";
   import Player360, { type VideoMarker } from "../lib/components/Player360.svelte";
@@ -107,6 +108,19 @@
   let assigningTrack = $state(false);
   let assigningVideo = $state(false);
 
+  // Combine Set Audio builder (stitch video audio + phone audio tracks into one continuous Track)
+  interface CombineSource {
+    kind: "video" | "track";
+    id: string;
+    label: string;
+    duration_ms: number;
+  }
+  let showCombine = $state(false);
+  let combineTitle = $state("");
+  let combineSources = $state<CombineSource[]>([]);
+  let combining = $state(false);
+  let combineError = $state("");
+
   let primaryTrack = $derived(set?.tracks?.[0] ?? null);
   let readyVideos = $derived((set?.videos ?? []).filter((v) => v.status === "ready"));
   let primaryVideo = $derived(
@@ -193,6 +207,24 @@
 
   onDestroy(() => {
     layoutWidth.set('index');
+  });
+
+  $effect(() => {
+    if (set) {
+      ws.subscribe(`band:${set.band_id}`);
+      const off = ws.on("track.ready", () => {
+        api<SetDetail>(`/api/bands/${slug}/sets/${setId}`).then((updated) => {
+          if (set) {
+            set.tracks = updated.tracks;
+            set.videos = updated.videos ?? [];
+          }
+        }).catch(() => {});
+      });
+      return () => {
+        ws.unsubscribe(`band:${set!.band_id}`);
+        off();
+      };
+    }
   });
 
   async function loadData() {
@@ -378,6 +410,55 @@
       allVideos = await api<Video[]>(`/api/bands/${slug}/videos`).catch(() => []);
     } finally {
       assigningVideo = false;
+    }
+  }
+
+  function openCombineBuilder() {
+    if (!set) return;
+    combineError = "";
+    combineTitle = `${set.name} (Full Audio)`;
+    const initial: CombineSource[] = [
+      ...readyVideos.map((v) => ({ kind: "video" as const, id: v.id, label: `360° ${v.title}`, duration_ms: v.duration_ms })),
+      ...set.tracks.filter((t) => t.status === "ready").map((t) => ({ kind: "track" as const, id: t.id, label: t.title, duration_ms: t.duration_ms })),
+    ];
+    combineSources = initial;
+    showCombine = true;
+  }
+
+  function moveCombineSource(from: number, to: number) {
+    if (to < 0 || to >= combineSources.length) return;
+    const next = [...combineSources];
+    const [m] = next.splice(from, 1);
+    next.splice(to, 0, m);
+    combineSources = next;
+  }
+
+  function removeCombineSource(index: number) {
+    combineSources = combineSources.filter((_, i) => i !== index);
+  }
+
+  function addExtraCombineTrack(trackId: string) {
+    const t = allTracks.find((x) => x.id === trackId);
+    if (!t) return;
+    combineSources = [...combineSources, { kind: "track", id: t.id, label: t.title, duration_ms: t.duration_ms }];
+  }
+
+  async function runCombineAudio() {
+    if (!set || combineSources.length === 0 || combining) return;
+    combining = true;
+    combineError = "";
+    try {
+      await apiPost(`/api/bands/${slug}/sets/${setId}/combine-audio`, {
+        title: combineTitle.trim() || `${set.name} (Full Audio)`,
+        sources: combineSources.map((s) => ({ kind: s.kind, id: s.id })),
+      });
+      showCombine = false;
+      const updated = await api<SetDetail>(`/api/bands/${slug}/sets/${setId}`);
+      set.tracks = updated.tracks;
+    } catch (e: any) {
+      combineError = e?.message || "Failed to combine audio";
+    } finally {
+      combining = false;
     }
   }
 
@@ -850,6 +931,67 @@
               <div class="sys-empty-code">REC // 00</div>
               <div class="sys-empty-title text-text-primary mt-3">No Recordings or Videos</div>
               <p class="sys-empty-copy mt-3">Assign an audio take or 360° video to this set so the timestamp workspace has a source to tag against.</p>
+            </div>
+          {/if}
+
+          {#if readyVideos.length > 0 || set.tracks.filter((t) => t.status === "ready").length > 1}
+            <div class="mt-3">
+              {#if !showCombine}
+                <button
+                  onclick={openCombineBuilder}
+                  class="px-3 py-1.5 bg-bg-surface border border-border hover:border-accent/60 label-sm text-text-secondary hover:text-accent transition-colors"
+                >+ build audio-only track from video &amp; recordings</button>
+              {:else}
+                <div class="bg-bg-surface border border-accent/40 p-3 space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="label-sm text-accent">COMBINE AUDIO // ordered parts</span>
+                    <button onclick={() => (showCombine = false)} class="label-sm text-text-muted hover:text-text-primary">close</button>
+                  </div>
+                  <input
+                    type="text"
+                    bind:value={combineTitle}
+                    placeholder="Combined track title"
+                    class="w-full bg-bg-primary border border-border px-3 py-1.5 text-sm font-semibold text-text-primary focus:outline-none focus:border-accent"
+                  />
+                  <div class="space-y-1">
+                    {#each combineSources as src, i (src.kind + ":" + src.id + ":" + i)}
+                      <div class="flex items-center gap-2 px-2.5 py-1.5 bg-bg-primary border border-border text-xs font-semibold">
+                        <span class="font-mono text-text-muted/60 w-4">{i + 1}.</span>
+                        <span class="px-1 py-0.5 text-[10px] font-bold font-mono {src.kind === 'video' ? 'bg-accent/15 text-accent' : 'bg-bg-surface text-text-muted border border-border'}">{src.kind === "video" ? "VID" : "AUD"}</span>
+                        <span class="flex-1 truncate text-text-primary">{src.label}</span>
+                        {#if src.duration_ms > 0}
+                          <span class="font-mono text-text-muted tabular-nums">{formatDuration(src.duration_ms)}</span>
+                        {/if}
+                        <button onclick={() => moveCombineSource(i, i - 1)} disabled={i === 0} class="text-text-muted hover:text-accent disabled:opacity-20 px-1" title="Move up">&uarr;</button>
+                        <button onclick={() => moveCombineSource(i, i + 1)} disabled={i === combineSources.length - 1} class="text-text-muted hover:text-accent disabled:opacity-20 px-1" title="Move down">&darr;</button>
+                        <button onclick={() => removeCombineSource(i)} class="text-text-muted hover:text-danger px-1" title="Remove">&times;</button>
+                      </div>
+                    {/each}
+                  </div>
+                  {#if allTracks.filter((t) => t.status === "ready").length > 0}
+                    <select
+                      onchange={(e) => { const v = (e.target as HTMLSelectElement).value; if (v) { addExtraCombineTrack(v); (e.target as HTMLSelectElement).value = ""; } }}
+                      class="w-full bg-bg-primary border border-border px-2.5 py-1.5 text-xs font-semibold text-text-secondary focus:outline-none focus:border-accent"
+                    >
+                      <option value="">+ append another audio recording (e.g. phone backup)...</option>
+                      {#each allTracks.filter((t) => t.status === "ready") as t}
+                        <option value={t.id}>{t.title} ({formatDuration(t.duration_ms)})</option>
+                      {/each}
+                    </select>
+                  {/if}
+                  {#if combineError}
+                    <div class="text-xs font-semibold text-danger">{combineError}</div>
+                  {/if}
+                  <div class="flex items-center gap-3">
+                    <button
+                      onclick={runCombineAudio}
+                      disabled={combining || combineSources.length === 0}
+                      class="px-3.5 py-1.5 bg-accent hover:bg-accent-hover disabled:opacity-50 text-bg-primary label-sm font-bold"
+                    >{combining ? "starting…" : `stitch ${combineSources.length} part${combineSources.length === 1 ? "" : "s"} into audio track`}</button>
+                    <span class="text-xs font-semibold text-text-muted">Runs in background; playable in Car Mode &amp; waveform.</span>
+                  </div>
+                </div>
+              {/if}
             </div>
           {/if}
         </div>

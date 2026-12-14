@@ -616,6 +616,21 @@ func processVideoJob(client *http.Client, cfg *Config, vc VideoConfig, job *vide
 			job.HasPoster = true
 		}
 
+		// Audio-only track (fast AAC stream-copy) so Jerboa can extract audio-only
+		// or combine set audio in <1s without reading HLS segments.
+		if info.HasAudio {
+			audioPath := filepath.Join(hlsDir, "audio.m4a")
+			if _, err := os.Stat(audioPath); err != nil {
+				aCmd := exec.Command(vc.FFmpegBin,
+					"-y", "-v", "error",
+					"-i", stitchedMP4,
+					"-vn", "-c:a", "copy", "-movflags", "+faststart",
+					audioPath,
+				)
+				_ = aCmd.Run()
+			}
+		}
+
 		fmt.Printf("  [2/3 hls]    transcoding adaptive fMP4 tiers -> %s\n", hlsDir)
 		if err := transcodeHLS(vc.FFmpegBin, stitchedMP4, hlsDir, info); err != nil {
 			return fmt.Errorf("hls transcode: %w", err)
@@ -1195,7 +1210,42 @@ func uploadHLSToJerboa(client *http.Client, cfg *Config, job *videoJob, hlsDir s
 		}
 
 		var doneCount atomic.Int64
+		var doneBytes atomic.Int64
+		var printMu sync.Mutex
 		total := int64(len(pending))
+		var totalBytes int64
+		fileSizes := make(map[string]int64, len(pending))
+		for _, rel := range pending {
+			if st, err := os.Stat(filepath.Join(hlsDir, filepath.FromSlash(rel))); err == nil {
+				fileSizes[rel] = st.Size()
+				totalBytes += st.Size()
+			}
+		}
+		startTime := time.Now()
+		printProgress := func(n, b int64) {
+			elapsed := time.Since(startTime).Seconds()
+			pct := 0.0
+			if totalBytes > 0 {
+				pct = float64(b) * 100 / float64(totalBytes)
+			}
+			speed := 0.0
+			etaStr := "--"
+			if elapsed > 0.5 && b > 0 {
+				speed = float64(b) / elapsed
+				rem := float64(totalBytes - b)
+				if rem > 0 && speed > 0 {
+					eta := time.Duration(rem/speed) * time.Second
+					etaStr = eta.Round(time.Second).String()
+				} else {
+					etaStr = "0s"
+				}
+			}
+			printMu.Lock()
+			fmt.Printf("\r    uploaded %d/%d · %s/%s (%.1f%%) · %.1f MB/s · ETA %s   ",
+				n, total, humanSize(b), humanSize(totalBytes), pct, speed/(1024*1024), etaStr)
+			printMu.Unlock()
+		}
+
 		var firstErr error
 		var errOnce sync.Once
 
@@ -1222,9 +1272,8 @@ func uploadHLSToJerboa(client *http.Client, cfg *Config, job *videoJob, hlsDir s
 					}
 					markUploaded(rel)
 					n := doneCount.Add(1)
-					if n%20 == 0 || n == total {
-						fmt.Printf("\r    uploaded %d/%d files", n, total)
-					}
+					b := doneBytes.Add(fileSizes[rel])
+					printProgress(n, b)
 				}
 			}()
 		}
@@ -1242,7 +1291,8 @@ func uploadHLSToJerboa(client *http.Client, cfg *Config, job *videoJob, hlsDir s
 			}
 			markUploaded("master.m3u8")
 			n := doneCount.Add(1)
-			fmt.Printf("\r    uploaded %d/%d files", n, total)
+			b := doneBytes.Add(fileSizes["master.m3u8"])
+			printProgress(n, b)
 		}
 		fmt.Println()
 	}
@@ -1336,6 +1386,8 @@ func contentTypeForHLS(rel string) string {
 		return "video/iso.segment"
 	case ".mp4":
 		return "video/mp4"
+	case ".m4a":
+		return "audio/mp4"
 	case ".jpg", ".jpeg":
 		return "image/jpeg"
 	default:

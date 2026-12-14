@@ -132,6 +132,8 @@
   let savingMeta = $state(false);
   let confirmingDelete = $state(false);
   let deleting = $state(false);
+  let extractingAudio = $state(false);
+  let extractError = $state("");
 
   const hlsSrc = $derived(`/api/bands/${slug}/videos/${videoId}/hls/master.m3u8`);
   const posterSrc = $derived(video?.has_poster ? `/api/bands/${slug}/videos/${videoId}/hls/poster.jpg` : "");
@@ -262,6 +264,20 @@
       navigate(`/band/${slug}/videos`);
     } finally {
       deleting = false;
+    }
+  }
+
+  async function extractAudioTrack() {
+    if (!video || extractingAudio) return;
+    extractingAudio = true;
+    extractError = "";
+    try {
+      await apiPost(`/api/bands/${slug}/videos/${videoId}/extract-audio`, {});
+      await loadAll();
+    } catch (e: any) {
+      extractError = e?.message || "Audio extraction failed";
+    } finally {
+      extractingAudio = false;
     }
   }
 
@@ -597,7 +613,18 @@
             <button
               onclick={() => navigate(`/band/${slug}/track/${video!.track_id}`)}
               class="px-2.5 py-1 bg-bg-primary border border-border hover:border-accent label-sm text-text-secondary hover:text-accent transition-colors"
-            >TRACK: {video.track_title || "view track"} &rsaquo;</button>
+            >AUDIO TRACK: {video.track_title || "listen audio-only"} &rsaquo;</button>
+          </div>
+        {:else if !$isDemo}
+          <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-border/40">
+            <button
+              onclick={extractAudioTrack}
+              disabled={extractingAudio}
+              class="px-2.5 py-1 bg-bg-primary border border-border hover:border-accent disabled:opacity-50 label-sm text-text-secondary hover:text-accent transition-colors"
+            >{extractingAudio ? "extracting audio…" : "+ extract audio track (for car mode / audio-only)"}</button>
+            {#if extractError}
+              <span class="text-xs font-semibold text-danger">{extractError}</span>
+            {/if}
           </div>
         {/if}
       {/if}

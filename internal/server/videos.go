@@ -13,19 +13,33 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"jerboa/internal/audio"
 	"jerboa/internal/db"
 	"jerboa/internal/models"
 	"jerboa/internal/storage"
 )
 
 type VideoHandler struct {
-	queries *db.Queries
-	s3      *storage.S3Client
-	hub     *Hub
+	queries    *db.Queries
+	store      *storage.Store
+	s3         *storage.S3Client
+	processor  *audio.Processor
+	hub        *Hub
+	ffmpegPath string
 }
 
-func NewVideoHandler(queries *db.Queries, s3 *storage.S3Client, hub *Hub) *VideoHandler {
-	return &VideoHandler{queries: queries, s3: s3, hub: hub}
+func NewVideoHandler(queries *db.Queries, store *storage.Store, s3 *storage.S3Client, processor *audio.Processor, hub *Hub, ffmpegPath string) *VideoHandler {
+	if ffmpegPath == "" {
+		ffmpegPath = "ffmpeg"
+	}
+	return &VideoHandler{
+		queries:    queries,
+		store:      store,
+		s3:         s3,
+		processor:  processor,
+		hub:        hub,
+		ffmpegPath: ffmpegPath,
+	}
 }
 
 const (
