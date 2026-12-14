@@ -375,6 +375,7 @@ type VideoComment struct {
 	TimestampMS *int64         `json:"timestamp_ms,omitempty"`
 	YawDeg      *float64       `json:"yaw_deg,omitempty"`
 	PitchDeg    *float64       `json:"pitch_deg,omitempty"`
+	FovDeg      *float64       `json:"fov_deg,omitempty"`
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
 	User        *User          `json:"user,omitempty"`

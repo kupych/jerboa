@@ -166,7 +166,7 @@ func (q *Queries) DeleteVideo(ctx context.Context, videoID, bandID uuid.UUID) (s
 func (q *Queries) ListVideoComments(ctx context.Context, videoID uuid.UUID) ([]models.VideoComment, error) {
 	rows, err := q.pool.Query(ctx, `
 		SELECT c.id, c.video_id, c.user_id, c.parent_id, c.body,
-		       c.timestamp_ms, c.yaw_deg, c.pitch_deg, c.created_at, c.updated_at,
+		       c.timestamp_ms, c.yaw_deg, c.pitch_deg, c.fov_deg, c.created_at, c.updated_at,
 		       COALESCE(u.display_name, ''), COALESCE(u.email, ''), COALESCE(u.avatar_url, '')
 		FROM video_comments c
 		LEFT JOIN users u ON u.id = c.user_id
@@ -184,7 +184,7 @@ func (q *Queries) ListVideoComments(ctx context.Context, videoID uuid.UUID) ([]m
 		var uName, uEmail, uAvatar string
 		if err := rows.Scan(
 			&c.ID, &c.VideoID, &c.UserID, &c.ParentID, &c.Body,
-			&c.TimestampMS, &c.YawDeg, &c.PitchDeg, &c.CreatedAt, &c.UpdatedAt,
+			&c.TimestampMS, &c.YawDeg, &c.PitchDeg, &c.FovDeg, &c.CreatedAt, &c.UpdatedAt,
 			&uName, &uEmail, &uAvatar,
 		); err != nil {
 			return nil, err
@@ -223,22 +223,22 @@ func (q *Queries) ListVideoComments(ctx context.Context, videoID uuid.UUID) ([]m
 
 func (q *Queries) CreateVideoComment(ctx context.Context, c *models.VideoComment) error {
 	return q.pool.QueryRow(ctx, `
-		INSERT INTO video_comments (video_id, user_id, parent_id, body, timestamp_ms, yaw_deg, pitch_deg)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO video_comments (video_id, user_id, parent_id, body, timestamp_ms, yaw_deg, pitch_deg, fov_deg)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, created_at, updated_at
-	`, c.VideoID, c.UserID, c.ParentID, c.Body, c.TimestampMS, c.YawDeg, c.PitchDeg,
+	`, c.VideoID, c.UserID, c.ParentID, c.Body, c.TimestampMS, c.YawDeg, c.PitchDeg, c.FovDeg,
 	).Scan(&c.ID, &c.CreatedAt, &c.UpdatedAt)
 }
 
 func (q *Queries) GetVideoComment(ctx context.Context, commentID uuid.UUID) (*models.VideoComment, error) {
 	var c models.VideoComment
 	err := q.pool.QueryRow(ctx, `
-		SELECT id, video_id, user_id, parent_id, body, timestamp_ms, yaw_deg, pitch_deg, created_at, updated_at
+		SELECT id, video_id, user_id, parent_id, body, timestamp_ms, yaw_deg, pitch_deg, fov_deg, created_at, updated_at
 		FROM video_comments
 		WHERE id = $1
 	`, commentID).Scan(
 		&c.ID, &c.VideoID, &c.UserID, &c.ParentID, &c.Body,
-		&c.TimestampMS, &c.YawDeg, &c.PitchDeg, &c.CreatedAt, &c.UpdatedAt,
+		&c.TimestampMS, &c.YawDeg, &c.PitchDeg, &c.FovDeg, &c.CreatedAt, &c.UpdatedAt,
 	)
 	if err == pgx.ErrNoRows {
 		return nil, nil

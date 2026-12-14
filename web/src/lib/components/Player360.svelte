@@ -9,6 +9,7 @@
     kind: "comment" | "chapter";
     yaw_deg?: number | null;
     pitch_deg?: number | null;
+    fov_deg?: number | null;
   }
 
   let {
@@ -102,7 +103,7 @@
     onViewChange?.(yawDeg, pitchDeg, Math.round(fovDeg));
   }
 
-  export function seekTo(ms: number, targetYawDeg?: number | null, targetPitchDeg?: number | null) {
+  export function seekTo(ms: number, targetYawDeg?: number | null, targetPitchDeg?: number | null, targetFovDeg?: number | null) {
     if (videoEl) {
       videoEl.currentTime = Math.max(0, ms / 1000);
       currentTime = videoEl.currentTime;
@@ -113,6 +114,9 @@
     }
     if (targetPitchDeg != null) {
       pitch = clamp(targetPitchDeg * RAD, -85 * RAD, 85 * RAD);
+    }
+    if (targetFovDeg != null) {
+      fovDeg = clamp(targetFovDeg, 35, 120);
     }
     velYaw = 0;
     velPitch = 0;
@@ -816,7 +820,7 @@
             <button
               type="button"
               title="{formatTimestamp(m.timestamp_ms)} — {m.label}"
-              onclick={(e) => { e.stopPropagation(); seekTo(m.timestamp_ms, m.yaw_deg, m.pitch_deg); }}
+              onclick={(e) => { e.stopPropagation(); seekTo(m.timestamp_ms, m.yaw_deg, m.pitch_deg, m.fov_deg); }}
               class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 z-10 transition-transform hover:scale-150 {m.kind === 'chapter' ? 'w-1.5 h-3.5 bg-accent' : 'w-2 h-2 bg-marker'}"
               style="left: {pct}%"
             ></button>

@@ -557,6 +557,7 @@ func (h *VideoHandler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		TimestampMS *float64   `json:"timestamp_ms"`
 		YawDeg      *float64   `json:"yaw_deg"`
 		PitchDeg    *float64   `json:"pitch_deg"`
+		FovDeg      *float64   `json:"fov_deg"`
 		ParentID    *uuid.UUID `json:"parent_id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil || strings.TrimSpace(req.Body) == "" {
@@ -578,6 +579,7 @@ func (h *VideoHandler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		TimestampMS: tsMS,
 		YawDeg:      req.YawDeg,
 		PitchDeg:    req.PitchDeg,
+		FovDeg:      req.FovDeg,
 	}
 	if err := h.queries.CreateVideoComment(r.Context(), c); err != nil {
 		http.Error(w, `{"error":"internal"}`, http.StatusInternalServerError)

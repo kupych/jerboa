@@ -52,6 +52,7 @@
     timestamp_ms?: number | null;
     yaw_deg?: number | null;
     pitch_deg?: number | null;
+    fov_deg?: number | null;
     created_at: string;
     user?: { id: string; display_name: string; email: string; avatar_url?: string };
     replies?: VideoComment[];
@@ -81,6 +82,7 @@
   let currentMs = $state(0);
   let currentYaw = $state(0);
   let currentPitch = $state(0);
+  let currentFov = $state(90);
 
   // Comment composer
   let newComment = $state("");
@@ -123,6 +125,7 @@
         kind: "comment" as const,
         yaw_deg: c.yaw_deg,
         pitch_deg: c.pitch_deg,
+        fov_deg: c.fov_deg,
       })),
   ]);
 
@@ -226,6 +229,7 @@
       if (pinAngle && video?.projection === "equirect360") {
         body.yaw_deg = view?.yawDeg ?? currentYaw;
         body.pitch_deg = view?.pitchDeg ?? currentPitch;
+        body.fov_deg = view?.fovDeg ?? currentFov;
       }
       await apiPost(`/api/videos/${videoId}/comments`, body);
       newComment = "";
@@ -259,8 +263,8 @@
     await refreshComments();
   }
 
-  function jumpTo(ms: number, yawDeg?: number | null, pitchDeg?: number | null) {
-    player?.seekTo(ms, yawDeg, pitchDeg);
+  function jumpTo(ms: number, yawDeg?: number | null, pitchDeg?: number | null, fovDeg?: number | null) {
+    player?.seekTo(ms, yawDeg, pitchDeg, fovDeg);
   }
 </script>
 
@@ -318,7 +322,7 @@
       projection={video.projection}
       {markers}
       onTimeUpdate={(ms) => (currentMs = ms)}
-      onViewChange={(y, p) => { currentYaw = y; currentPitch = p; }}
+      onViewChange={(y, p, f) => { currentYaw = y; currentPitch = p; currentFov = f; }}
     />
 
     <!-- Metadata / Edit Panel -->
@@ -479,7 +483,7 @@
             {#if video.projection === "equirect360"}
               <label class="flex items-center gap-1.5 cursor-pointer">
                 <input type="checkbox" bind:checked={pinAngle} class="accent-accent" />
-                <span>pin 360° angle <span class="font-mono text-accent tabular-nums">({currentYaw >= 0 ? "+" : ""}{currentYaw}°, {currentPitch >= 0 ? "+" : ""}{currentPitch}°)</span></span>
+                <span>pin 360° view <span class="font-mono text-accent tabular-nums">({currentYaw >= 0 ? "+" : ""}{currentYaw}°, {currentPitch >= 0 ? "+" : ""}{currentPitch}°, {currentFov}° FOV)</span></span>
               </label>
             {/if}
           </div>
@@ -505,10 +509,17 @@
                     </span>
                     {#if comment.timestamp_ms != null}
                       <button
-                        onclick={() => jumpTo(comment.timestamp_ms!, comment.yaw_deg, comment.pitch_deg)}
+                        onclick={() => jumpTo(comment.timestamp_ms!, comment.yaw_deg, comment.pitch_deg, comment.fov_deg)}
                         class="label-sm text-marker hover:text-marker-hover font-mono tabular-nums transition-colors"
                       >
                         @{formatTimestamp(comment.timestamp_ms)}{#if comment.yaw_deg != null} · {Math.round(comment.yaw_deg)}°{/if}
+                      </button>
+                    {:else if comment.yaw_deg != null}
+                      <button
+                        onclick={() => jumpTo(currentMs, comment.yaw_deg, comment.pitch_deg, comment.fov_deg)}
+                        class="label-sm text-accent hover:text-accent-hover font-mono tabular-nums transition-colors"
+                      >
+                        view {Math.round(comment.yaw_deg)}°
                       </button>
                     {/if}
                     <span class="text-xs font-semibold text-text-muted/60">{formatRelativeTime(comment.created_at)}</span>
